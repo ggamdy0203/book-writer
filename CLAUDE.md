@@ -7,6 +7,7 @@
 ## 파일
 - `index.html` + `core.js`: 앱. GitHub Pages로 배포하며 서버는 없다.
 - `tools/book.py`: Gist ↔ `work/` 도구. `gh` CLI 인증을 사용한다.
+  - 이 PC의 Python에서는 gh 로그인이 안 보이므로 항상 `GH_TOKEN=$(gh auth token) python tools/book.py <명령>` 형태로 실행한다(Bash).
 - `tests/core.test.js`: `node --test tests/core.test.js`로 실행한다.
 - `work/`: 처리 중 작업 폴더. 원고가 들어 있으므로 커밋하지 않는다(.gitignore).
 
