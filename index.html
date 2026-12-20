@@ -80,6 +80,14 @@ main{overflow-y:auto;position:relative}
 .editor h3{font-size:19px;margin:1.4em 0 .6em}
 .editor:empty::before{content:attr(data-ph);color:#b8b2a4}
 .editor span.ai{background:var(--ai);border-bottom:1px solid var(--ai-line);border-radius:2px}
+.editor span.ed{border-bottom:2px solid #9b7fd4;background:rgba(155,127,212,.07);cursor:pointer}
+.editor span.ai{cursor:pointer}
+.editor.compare span.ed::before{content:attr(data-orig);text-decoration:line-through;color:#a39d90;margin-right:6px;font-size:.92em;user-select:none}
+.toolbar button.on{background:#efe9fb;border-color:#9b7fd4;color:#5b3fa0}
+.spanpop{position:fixed;z-index:40;max-width:min(440px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:10px 12px;font-size:13px;line-height:1.6}
+.spanpop .orig{background:var(--bg);border-radius:6px;padding:6px 8px;margin:4px 0 8px;white-space:pre-wrap;color:#555}
+.spanpop .row{display:flex;gap:6px;flex-wrap:wrap}
+.follow{color:var(--muted);font-size:12px;margin-bottom:6px}
 .editor mark.todo{background:var(--todo);border-radius:3px;padding:0 2px}
 .editor sup.src{color:var(--accent);cursor:pointer;font-size:11px;font-family:system-ui;padding:0 1px}
 .editor[contenteditable=false]{opacity:.75}
@@ -163,7 +171,7 @@ const GIST_DESC = '집필앱_데이터';
 const STATUS = { memo: '메모', draft: '초안', editing: '수정 중', done: '완성' };
 const REQ_TYPES = {
   order:    { label: '순서 정리', text: '이 문장들의 연결 순서를 자연스럽게 정리해줘. 내 문장은 최대한 살려줘.' },
-  expand:   { label: '분량 보충', text: '이 내용을 바탕으로 1개 챕터 분량(약 20쪽, 13,000자)으로 보충해줘. 내 문장은 살리고 보충한 부분은 표시해줘.' },
+  expand:   { label: '분량 보충', text: '이 내용을 바탕으로 1개 챕터 분량(약 20쪽, 13,000자)으로 보충해줘. 내 문장은 뜻을 살려 다듬고, 보충한 부분은 표시해줘.' },
   review:   { label: '검토', text: '논리 흐름, 사실 오류, 중복, 어색한 문장을 검토해줘. 본문은 고치지 말고 의견만 줘.' },
   research: { label: '자료 조사', text: '이 내용을 뒷받침할 통계·법령·판례·사례를 찾아서 출처와 함께 보충해줘.' },
   continue: { label: '이어쓰기', text: '끊긴 문장과 (( )) 메모 부분을 이어서 써줘.' },
@@ -496,7 +504,8 @@ function chapterView() {
   const c = chapterById(view.chapterId);
   const idx = data.chapters.indexOf(c) + 1;
   const chars = chapterChars(c);
-  const aiCount = (c.content.match(/<span class="ai">/g) || []).length;
+  const aiCount = (c.content.match(/<span class="(?:ai|ed)"/g) || []).length;
+  const edCount = (c.content.match(/<span class="ed"/g) || []).length;
   const todoCount = (C.htmlToText(c.content).match(/\(\([\s\S]*?\)\)/g) || []).length;
   return `<div class="wrap">
     <div class="ch-head">
@@ -508,15 +517,17 @@ function chapterView() {
       <button class="primary" onmousedown="event.preventDefault()" onclick="openRequest('selection')">✍️ 선택한 글 요청</button>
       <button onclick="openRequest('chapter')">이 챕터 요청</button>
       <button onclick="confirmAllAi()" ${aiCount ? '' : 'disabled'}>✔ AI 글 모두 확정${aiCount ? ` (${aiCount})` : ''}</button>
+      <button class="${compareOn ? 'on' : ''}" onclick="toggleCompare()" ${edCount ? '' : 'disabled'}>👁 비교 보기${edCount ? ` (${edCount})` : ''}</button>
       <button onclick="openVersions()">🕘 버전 기록</button>
       <button class="ghost danger" onclick="deleteChapter()">삭제</button>
       <span class="info" id="chInfo">${chars.toLocaleString()}자 · 약 ${C.estimatePages(chars)}쪽</span>
     </div>
     <div class="legend">
       <span><i style="background:var(--ai);border:1px solid var(--ai-line)"></i>Claude가 보충한 글 (고치거나 확정하면 일반 글이 돼요)</span>
+      <span><i style="background:rgba(155,127,212,.15);border-bottom:2px solid #9b7fd4"></i>Claude가 다듬은 내 문장 (누르면 원래 문장이 보여요)</span>
       <span><i style="background:var(--todo)"></i>(( )) 할 일 메모${todoCount ? ` ${todoCount}개` : ''}</span>
     </div>
-    <div class="editor" id="editor" contenteditable="true" spellcheck="false"
+    <div class="editor${compareOn ? ' compare' : ''}" id="editor" contenteditable="true" spellcheck="false"
       data-ph="여기에 글을 쓰세요. 나중에 찾아볼 것은 ((이렇게)) 적어 두면 Claude가 처리할 때 함께 봅니다."></div>
   </div>`;
 }
@@ -533,13 +544,15 @@ function mountEditor() {
   ed.addEventListener('click', e => {
     const s = e.target.closest('sup.src');
     if (s) showSource(s.dataset.src);
-    const sp = e.target.closest('span.ai');
-    if (sp && e.altKey) { sp.replaceWith(...sp.childNodes); onEditorInput(); }
+    const sp = e.target.closest('span.ai, span.ed');
+    if (sp && e.altKey) { sp.replaceWith(...sp.childNodes); onEditorInput(); return; }
+    if (sp) showSpanPop(sp); else hideSpanPop();
   });
+  ed.addEventListener('keydown', hideSpanPop);
   ed.addEventListener('input', () => {
     // AI 글 안쪽을 고치면 그 덩어리는 작가 글로 바뀐다
     const sel = getSelection();
-    const sp = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('span.ai');
+    const sp = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('span.ai, span.ed');
     if (sp) sp.dataset.touched = '1';
   });
 }
@@ -554,7 +567,7 @@ function flushEditor() {
   const c = chapterById(view.chapterId); if (!c) return;
   // 작가가 손댄 AI 덩어리는 저장할 때 일반 글로 바꾼다 (화면 DOM은 건드리지 않아 커서가 튀지 않음)
   const clone = ed.cloneNode(true);
-  clone.querySelectorAll('span.ai[data-touched]').forEach(sp => sp.replaceWith(...sp.childNodes));
+  clone.querySelectorAll('span.ai[data-touched], span.ed[data-touched]').forEach(sp => sp.replaceWith(...sp.childNodes));
   const html = C.sanitizeHtml(clone.innerHTML).replace(/^(<p><br><\/p>)+$/, '');
   if (html === c.content) return;
   c.content = html; c.updatedAt = new Date().toISOString();
@@ -591,10 +604,62 @@ function deleteChapter() {
   view = { kind: 'memos' }; saveView();
   commit({ main: true });
 }
+// ── 다듬은 문장 / 보충 글 팝업 ─────────────
+let compareOn = localStorage.getItem('bw_compare') === '1';
+let popSpan = null;
+function toggleCompare() {
+  flushEditor();
+  compareOn = !compareOn; localStorage.setItem('bw_compare', compareOn ? '1' : '0');
+  const ed = $('editor'); if (ed) ed.classList.toggle('compare', compareOn);
+  document.querySelectorAll('.toolbar button').forEach(b => { if (b.textContent.includes('비교 보기')) b.classList.toggle('on', compareOn); });
+}
+function hideSpanPop() { const p = $('spanPop'); if (p) p.remove(); popSpan = null; }
+function showSpanPop(sp) {
+  hideSpanPop();
+  popSpan = sp;
+  const isEd = sp.classList.contains('ed');
+  const el = document.createElement('div');
+  el.className = 'spanpop'; el.id = 'spanPop';
+  el.innerHTML = isEd
+    ? `<b>Claude가 다듬은 문장</b><div class="orig">원래 문장: ${esc(sp.dataset.orig || '(비어 있음)')}</div>
+       <div class="row"><button onmousedown="event.preventDefault()" onclick="spanRevert()">↩ 원래대로</button>
+       <button onmousedown="event.preventDefault()" onclick="spanKeep()">✔ 이대로 확정</button>
+       <button class="primary" onmousedown="event.preventDefault()" onclick="spanRequest()">✍️ 이 부분 다시 요청</button></div>`
+    : `<b>Claude가 보충한 글</b><div class="row" style="margin-top:6px">
+       <button onmousedown="event.preventDefault()" onclick="spanDelete()">🗑 지우기</button>
+       <button onmousedown="event.preventDefault()" onclick="spanKeep()">✔ 내 글로 확정</button>
+       <button class="primary" onmousedown="event.preventDefault()" onclick="spanRequest()">✍️ 이 부분 다시 요청</button></div>`;
+  document.body.appendChild(el);
+  const r = sp.getBoundingClientRect(), h = el.offsetHeight, w = el.offsetWidth;
+  let top = r.bottom + 6; if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  el.style.top = top + 'px';
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+}
+function spanRevert() {
+  if (!popSpan) return;
+  const orig = popSpan.dataset.orig || '';
+  popSpan.replaceWith(document.createTextNode(orig));
+  hideSpanPop(); flushEditor(); toast('원래 문장으로 되돌렸어요');
+}
+function spanKeep() { if (!popSpan) return; popSpan.replaceWith(...popSpan.childNodes); hideSpanPop(); flushEditor(); }
+function spanDelete() { if (!popSpan) return; popSpan.remove(); hideSpanPop(); flushEditor(); }
+function spanRequest() {
+  if (!popSpan) return;
+  const isEd = popSpan.classList.contains('ed');
+  lastSelection = popSpan.textContent.trim();
+  const orig = popSpan.dataset.orig;
+  hideSpanPop();
+  openRequest('selection', { type: 'custom' });
+  if (isEd) { const t = $('rqText'); t.value = `(원래 문장: ${orig})\n이 문장 다듬은 게 마음에 안 들어. `; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+document.addEventListener('mousedown', e => { if (!e.target.closest('#spanPop, #editor span.ai, #editor span.ed')) hideSpanPop(); });
+window.addEventListener('scroll', hideSpanPop, true);
+
 function confirmAllAi() {
   flushEditor();
   const c = chapterById(view.chapterId);
-  if (!confirm('이 챕터의 Claude 보충 글을 모두 내 글로 확정할까요? (파란 표시가 사라져요)')) return;
+  if (!confirm('이 챕터의 Claude 보충 글과 다듬은 문장을 모두 내 글로 확정할까요?\n(파란 표시와 보라 밑줄이 사라지고, 다듬기 전 원래 문장은 버전 기록에서만 볼 수 있어요)')) return;
+  versions = C.pushVersion(versions, c.id, c.content, 'me');
   c.content = C.confirmAi(c.content);
   commit({ main: true });
 }
@@ -658,14 +723,15 @@ function openRequest(kind, extra) {
   flushEditor();
   const chapterId = view.kind === 'chapter' ? view.chapterId : null;
   if (kind === 'selection' && !lastSelection) { toast('먼저 본문에서 요청할 문장을 드래그해서 선택하세요'); return; }
-  reqDraft = Object.assign({ kind, chapterId, text: kind === 'selection' ? lastSelection : '', type: kind === 'memos' ? 'classify' : (kind === 'selection' ? 'order' : 'expand') }, extra || {});
+  reqDraft = Object.assign({ kind, chapterId, followOf: null, text: kind === 'selection' ? lastSelection : '', type: kind === 'memos' ? 'classify' : (kind === 'selection' ? 'order' : 'expand') }, extra || {});
   renderRequestModal(REQ_TYPES[reqDraft.type].text);
 }
 function renderRequestModal(instruction) {
   const d = reqDraft;
   const ch = d.chapterId && chapterById(d.chapterId);
   const kinds = ['selection', 'chapter', 'book', 'memos'].filter(k => k !== 'selection' || d.text).filter(k => k !== 'chapter' || ch);
-  modal(`<h3>✍️ Claude에게 요청</h3>
+  modal(`<h3>✍️ Claude에게 ${d.followOf ? '이어서 ' : ''}요청</h3>
+    ${d.followOf ? `<div class="result" style="margin-top:0"><b>앞 요청:</b> ${esc(d.followOf.instruction)}${d.followOf.result ? `\n<b>Claude:</b> ${esc(d.followOf.result)}` : ''}</div>` : ''}
     <label>대상</label>
     <select id="rqKind" onchange="reqDraft.kind=this.value;renderRequestModal(document.getElementById('rqText').value)">
       ${kinds.map(k => `<option value="${k}" ${d.kind === k ? 'selected' : ''}>${TARGET_LABEL[k]}${(k === 'chapter' || k === 'selection') && ch ? ` · ${esc(ch.title)}` : ''}</option>`).join('')}
@@ -692,7 +758,7 @@ function submitRequest() {
   data.requests.push({
     id: C.uid('r'),
     target: { kind: d.kind, chapterId: (d.kind === 'chapter' || d.kind === 'selection') ? d.chapterId : null, text: d.kind === 'selection' ? d.text : '' },
-    type: d.type, instruction, status: 'pending', result: '', createdAt: new Date().toISOString(), doneAt: null,
+    type: d.type, instruction, followOf: d.followOf || null, status: 'pending', result: '', createdAt: new Date().toISOString(), doneAt: null,
   });
   closeModal(); commit({ main: view.kind === 'requests' });
   toast('요청을 등록했어요. 저녁에 Claude에게 "요청 처리해줘"라고 하세요');
@@ -709,12 +775,13 @@ function requestsView() {
       <b style="color:var(--text)">${REQ_TYPES[r.type] ? REQ_TYPES[r.type].label : r.type}</b><span>${esc(targetText(r))}</span>
       <span>${fmtDate(r.createdAt)}</span></div>
     ${r.target.text ? `<div class="sel-preview" style="margin-bottom:8px">${esc(r.target.text)}</div>` : ''}
+    ${r.followOf ? `<div class="follow">↪ 이어서: ${esc(r.followOf.instruction.slice(0, 60))}${r.followOf.instruction.length > 60 ? '…' : ''}</div>` : ''}
     <div class="body">${esc(r.instruction)}</div>
     ${r.result ? `<div class="result"><b>Claude:</b> ${esc(r.result)}</div>` : ''}
     <div class="actions">
       ${r.target.chapterId && chapterById(r.target.chapterId) ? `<button onclick="openChapter('${r.target.chapterId}')">챕터 열기</button>` : ''}
       ${r.status === 'pending' ? `<button onclick="editRequest('${r.id}')">수정</button><button class="ghost danger" onclick="removeRequest('${r.id}')">취소</button>`
-        : `<button class="primary" onclick="removeRequest('${r.id}', true)">확인함</button>`}
+        : `<button onclick="followUp('${r.id}')">↪ 이어서 요청</button><button class="primary" onclick="removeRequest('${r.id}', true)">확인함</button>`}
     </div></div>`;
   return `<div class="wrap">
     <h2>✍️ Claude 요청</h2>
@@ -726,6 +793,14 @@ function requestsView() {
     <div class="sec-head" style="margin:16px 0 8px">대기 중 ${pending.length}건</div>
     ${pending.map(card).join('') || '<div class="empty">대기 중인 요청이 없어요</div>'}
   </div>`;
+}
+function followUp(id) {
+  const r = data.requests.find(x => x.id === id);
+  const kind = r.target.kind === 'selection' || r.target.kind === 'chapter' ? (r.target.chapterId && chapterById(r.target.chapterId) ? r.target.kind : 'book') : r.target.kind;
+  reqDraft = { kind, chapterId: r.target.chapterId || null, text: r.target.text || '', type: 'custom',
+    followOf: { id: r.id, type: r.type, instruction: r.instruction, result: r.result || '' } };
+  renderRequestModal('');
+  setTimeout(() => { const t = $('rqText'); if (t) { t.placeholder = '예) 다듬기를 이렇게 하지 말고, 내 말투를 더 살려서 문장을 짧게 끊어줘.'; t.focus(); } }, 0);
 }
 function editRequest(id) {
   const r = data.requests.find(x => x.id === id);

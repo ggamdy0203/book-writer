@@ -76,3 +76,16 @@ test('decideSync', () => {
   assert.equal(C.decideSync({ lastSyncedAt: null, remoteUpdatedAt: null, dirty: true }), 'push');
   assert.equal(C.decideSync({ lastSyncedAt: null, remoteUpdatedAt: 't2', dirty: false }), 'pull');
 });
+
+test('sanitizeHtml은 다듬은 문장(span.ed)과 원문을 보존한다', () => {
+  const html = '<p><span class="ed" data-orig="낙찰가가 &quot;높아짐&quot; <b>">낙찰가가 높아진다.</span></p>';
+  const out = C.sanitizeHtml(html);
+  assert.equal(out, '<p><span class="ed" data-orig="낙찰가가 &quot;높아짐&quot; &lt;b&gt;">낙찰가가 높아진다.</span></p>');
+  assert.equal(C.sanitizeHtml(out), out);
+  // 브라우저가 속성 안의 > 를 그대로 내보내도 깨지지 않는다
+  assert.equal(C.sanitizeHtml('<p><span class="ed" data-orig="a > b">c</span></p>'), '<p><span class="ed" data-orig="a &gt; b">c</span></p>');
+});
+
+test('confirmAi는 다듬은 문장 표시도 제거한다', () => {
+  assert.equal(C.confirmAi('<p><span class="ed" data-orig="가">가.</span><span class="ai">나</span></p>'), '<p>가.나</p>');
+});

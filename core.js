@@ -43,7 +43,7 @@
     const stack = { span: [], sup: [] };
     let out = '';
     let last = 0;
-    const re = /<(\/?)([a-zA-Z0-9]+)([^>]*)>/g;
+    const re = /<(\/?)([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
     let m;
     while ((m = re.exec(s))) {
       out += s.slice(last, m.index);
@@ -61,6 +61,12 @@
         }
         const cls = (attrs.match(/class\s*=\s*["']([^"']*)["']/i) || [])[1] || '';
         if (tag === 'span' && /\bai\b/.test(cls)) { stack.span.push(true); out += '<span class="ai">'; continue; }
+        if (tag === 'span' && /\bed\b/.test(cls)) {
+          // Claude가 다듬은 작가 문장. data-orig에 원래 문장을 담는다
+          const om = attrs.match(/data-orig\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+          const orig = om ? decodeEntities(om[1] != null ? om[1] : om[2]) : '';
+          stack.span.push(true); out += `<span class="ed" data-orig="${escapeAttr(orig)}">`; continue;
+        }
         if (tag === 'sup' && /\bsrc\b/.test(cls)) {
           const ds = ((attrs.match(/data-src\s*=\s*["']([^"']*)["']/i) || [])[1] || '').replace(/[^\w-]/g, '');
           stack.sup.push(true); out += `<sup class="src" data-src="${ds}">`; continue;
@@ -77,6 +83,10 @@
   function decodeEntities(s) {
     return s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  }
+
+  function escapeAttr(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
   function escapeHtml(s) {
@@ -109,7 +119,7 @@
   }
 
   function confirmAi(html) {
-    return String(html || '').replace(/<span class="ai">([\s\S]*?)<\/span>/g, '$1');
+    return String(html || '').replace(/<span class="(?:ai|ed)"[^>]*>([\s\S]*?)<\/span>/g, '$1');
   }
 
   // ── 버전 / 동기화 ─────────────────────────────
