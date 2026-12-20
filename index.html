@@ -160,9 +160,17 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="core.js"></script>
+<script src="core.js?v=2"></script>
 <script>
 const C = window.BookCore;
+const NEED_CORE = 2;
+if (C.CORE_VERSION !== NEED_CORE) {
+  // 예전 core.js가 캐시에 남아 있으면 새 표시(다듬은 문장 등)를 지운 채 저장할 수 있어 아예 멈춘다
+  if (!sessionStorage.getItem('bw_reloaded')) { sessionStorage.setItem('bw_reloaded', '1'); location.replace(location.pathname + '?r=' + Date.now()); }
+  document.body.innerHTML = '<p style="padding:40px;font-size:16px">새 버전을 불러오지 못했어요. Ctrl+F5(폰은 새로고침)를 눌러 주세요.</p>';
+  throw new Error('core.js 버전 불일치');
+}
+sessionStorage.removeItem('bw_reloaded');
 const LS = {
   data: 'bw_data', versions: 'bw_versions', sync: 'bw_sync', token: 'bw_token',
   gist: 'bw_gist', user: 'bw_user', device: 'bw_device', view: 'bw_view',

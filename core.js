@@ -141,7 +141,7 @@
   }
 
   const api = {
-    CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
+    CORE_VERSION: 2, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
     countChars, estimatePages, highlightTodos, confirmAi, pushVersion, decideSync,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
