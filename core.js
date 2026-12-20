@@ -12,6 +12,7 @@
       book: { title: title || '제목 없는 책', targetPages: 350, styleRules: '"~다" 체로 쓴다. 저자는 스스로를 "필자"라고 부른다.' },
       chapters: [],
       memos: [],
+      trash: [],
       requests: [],
       sources: [],
       lock: null,
@@ -24,7 +25,7 @@
     const base = newBook();
     const b = Object.assign({}, base, obj || {});
     b.book = Object.assign({}, base.book, (obj && obj.book) || {});
-    ['chapters', 'memos', 'requests', 'sources'].forEach(k => { if (!Array.isArray(b[k])) b[k] = []; });
+    ['chapters', 'memos', 'requests', 'sources', 'trash'].forEach(k => { if (!Array.isArray(b[k])) b[k] = []; });
     b.chapters = b.chapters.map(c => Object.assign({ id: uid('c'), title: '새 챕터', status: 'memo', content: '', updatedAt: null }, c));
     b.memos = b.memos.map(m => Object.assign({ id: uid('m'), text: '', createdAt: null }, m));
     b.requests = b.requests.map(r => Object.assign({ id: uid('r'), target: { kind: 'chapter' }, type: 'custom', instruction: '', status: 'pending', result: '', createdAt: null, doneAt: null }, r));
@@ -118,6 +119,30 @@
     return String(html || '').replace(/\(\(([\s\S]*?)\)\)/g, '<mark class="todo">(($1))</mark>');
   }
 
+  // 챕터를 휴지통으로 옮긴다. 복구할 때 제자리로 돌아가도록 원래 위치와 앞 챕터 id를 기억한다
+  function trashChapter(b, id, nowIso) {
+    const i = b.chapters.findIndex(c => c.id === id);
+    if (i < 0) return b;
+    const c = b.chapters[i];
+    b.trash = [Object.assign({}, c, { deletedAt: nowIso || new Date().toISOString(), prevId: i > 0 ? b.chapters[i - 1].id : null, pos: i })]
+      .concat((b.trash || []).filter(t => t.id !== id));
+    b.chapters = b.chapters.filter(x => x.id !== id);
+    return b;
+  }
+
+  function restoreChapter(b, id) {
+    const t = (b.trash || []).find(x => x.id === id);
+    if (!t) return b;
+    const { deletedAt, prevId, pos, ...c } = t;
+    if (b.chapters.some(x => x.id === c.id)) c.id = uid('c');
+    let at;
+    if (prevId === null) at = 0;
+    else { const p = b.chapters.findIndex(x => x.id === prevId); at = p >= 0 ? p + 1 : Math.min(pos == null ? b.chapters.length : pos, b.chapters.length); }
+    b.chapters.splice(at, 0, c);
+    b.trash = b.trash.filter(x => x !== t);
+    return b;
+  }
+
   function confirmAi(html) {
     return String(html || '').replace(/<span class="(?:ai|ed)"[^>]*>([\s\S]*?)<\/span>/g, '$1');
   }
@@ -141,8 +166,8 @@
   }
 
   const api = {
-    CORE_VERSION: 2, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
-    countChars, estimatePages, highlightTodos, confirmAi, pushVersion, decideSync,
+    CORE_VERSION: 3, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
+    countChars, estimatePages, highlightTodos, confirmAi, trashChapter, restoreChapter, pushVersion, decideSync,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BookCore = api;

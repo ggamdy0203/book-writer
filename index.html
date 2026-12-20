@@ -128,6 +128,8 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 .ver .preview{font-size:13px;color:#555;max-height:4.8em;overflow:hidden;line-height:1.6;margin:6px 0}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2b2a27;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;z-index:60;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.show{opacity:1}
+.toast.show.act{pointer-events:auto}
+.toast button{margin-left:12px;background:none;border:0;color:#ffd27a;font-weight:600;cursor:pointer;padding:0;font-size:13px}
 
 /* ── 휴대폰 ── */
 @media (max-width:800px){
@@ -160,10 +162,10 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="core.js?v=2"></script>
+<script src="core.js?v=3"></script>
 <script>
 const C = window.BookCore;
-const NEED_CORE = 2;
+const NEED_CORE = 3;
 if (C.CORE_VERSION !== NEED_CORE) {
   // 예전 core.js가 캐시에 남아 있으면 새 표시(다듬은 문장 등)를 지운 채 저장할 수 있어 아예 멈춘다
   if (!sessionStorage.getItem('bw_reloaded')) { sessionStorage.setItem('bw_reloaded', '1'); location.replace(location.pathname + '?r=' + Date.now()); }
@@ -210,7 +212,12 @@ function fmtDate(iso) {
   const d = new Date(iso);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
+function toast(msg, actLabel, act) {
+  const t = $('toast'); t.textContent = msg;
+  t.classList.toggle('act', !!act);
+  if (act) { const b = document.createElement('button'); b.textContent = actLabel; b.onclick = () => { t.classList.remove('show', 'act'); act(); }; t.appendChild(b); }
+  t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show', 'act'), act ? 6000 : 2200);
+}
 function isLocked() { return !!(data.lock && data.lock.by); }
 function chapterById(id) { return data.chapters.find(c => c.id === id); }
 function chapterChars(c) { return C.countChars(C.htmlToText(c.content)); }
@@ -432,6 +439,7 @@ function renderSide() {
       ${nav('memos', '📥', '메모함', data.memos.length)}
       ${nav('requests', '✍️', 'Claude 요청', done ? `결과 ${done}` : pending, done > 0)}
       ${nav('sources', '📚', '출처', data.sources.length)}
+      ${nav('trash', '🗑', '휴지통', data.trash.length)}
       ${nav('settings', '⚙️', '설정 · 내보내기', '')}
     </div>
     <div>
@@ -464,6 +472,7 @@ function renderMain() {
   else if (view.kind === 'requests') m.innerHTML = banner + requestsView();
   else if (view.kind === 'sources') m.innerHTML = banner + sourcesView();
   else if (view.kind === 'settings') m.innerHTML = banner + settingsView();
+  else if (view.kind === 'trash') m.innerHTML = banner + trashView();
   else { view.kind = 'memos'; m.innerHTML = banner + memosView(); }
   if (view.kind === 'chapter') mountEditor();
   renderLockBanner();
@@ -603,14 +612,15 @@ function renameChapter(v) { chapterById(view.chapterId).title = v.trim() || '제
 function setStatus(v) { chapterById(view.chapterId).status = v; commit(); }
 function deleteChapter() {
   const c = chapterById(view.chapterId);
-  if (!confirm(`'${c.title}' 챕터를 삭제할까요?\n본문은 메모함으로 옮겨 두니 나중에 되살릴 수 있어요.`)) return;
+  if (!confirm(`'${c.title}' 챕터를 삭제할까요?\n휴지통으로 옮겨 두니 언제든 그대로 복구할 수 있어요.`)) return;
   flushEditor();
-  const text = C.htmlToText(c.content);
-  if (text) data.memos.unshift({ id: C.uid('m'), text: `[삭제한 챕터] ${c.title}\n${text}`, createdAt: new Date().toISOString() });
-  data.chapters = data.chapters.filter(x => x.id !== c.id);
+  const i = data.chapters.indexOf(c);
+  C.trashChapter(data, c.id);
   openedContent = null;
-  view = { kind: 'memos' }; saveView();
+  const next = data.chapters[i] || data.chapters[i - 1];
+  view = next ? { kind: 'chapter', chapterId: next.id } : { kind: 'trash' }; saveView();
   commit({ main: true });
+  toast(`'${c.title}'을(를) 휴지통으로 옮겼어요`, '되돌리기', () => { C.restoreChapter(data, c.id); view = { kind: 'chapter', chapterId: c.id }; saveView(); commit({ main: true }); });
 }
 // ── 다듬은 문장 / 보충 글 팝업 ─────────────
 let compareOn = localStorage.getItem('bw_compare') === '1';
@@ -876,6 +886,33 @@ function saveMemoEdit(id) { data.memos.find(x => x.id === id).text = $('meEdit')
 function deleteMemo(id) { if (!confirm('이 메모를 삭제할까요?')) return; data.memos = data.memos.filter(x => x.id !== id); commit({ main: true }); }
 
 // ── 출처 ─────────────────────────────────────
+function trashView() {
+  const list = data.trash;
+  return `<div class="wrap">
+    <h2>🗑 휴지통</h2>
+    <p class="desc">삭제한 챕터가 여기 모여요. <b>복구</b>하면 원래 자리로 돌아가고, 본문·표시·버전 기록도 그대로예요.</p>
+    ${list.length ? list.map(t => `<div class="card">
+      <div class="meta"><b style="color:var(--text)">${esc(t.title)}</b><span>${chapterChars(t).toLocaleString()}자</span><span>삭제: ${fmtDate(t.deletedAt)}</span></div>
+      <div class="body" style="color:#666">${esc(C.htmlToText(t.content).slice(0, 160))}${C.htmlToText(t.content).length > 160 ? '…' : ''}</div>
+      <div class="actions"><button class="primary" onclick="restoreTrash('${t.id}')">↩ 복구</button>
+        <button class="ghost danger" onclick="purgeTrash('${t.id}')">영구 삭제</button></div></div>`).join('')
+      : '<div class="empty">휴지통이 비어 있어요</div>'}
+  </div>`;
+}
+function restoreTrash(id) {
+  const t = data.trash.find(x => x.id === id); if (!t) return;
+  C.restoreChapter(data, id);
+  const c = data.chapters.find(x => x.title === t.title && x.content === t.content) || data.chapters[0];
+  view = { kind: 'chapter', chapterId: c.id }; saveView();
+  commit({ main: true }); toast(`'${t.title}'을(를) 복구했어요`);
+}
+function purgeTrash(id) {
+  const t = data.trash.find(x => x.id === id); if (!t) return;
+  if (!confirm(`'${t.title}'을(를) 영구 삭제할까요?\n본문과 버전 기록이 모두 사라지고 되돌릴 수 없어요.`)) return;
+  data.trash = data.trash.filter(x => x.id !== id);
+  delete versions[id];
+  commit({ main: true }); toast('영구 삭제했어요');
+}
 function sourcesView() {
   return `<div class="wrap">
     <h2>📚 출처</h2>

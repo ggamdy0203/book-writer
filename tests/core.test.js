@@ -89,3 +89,23 @@ test('sanitizeHtml은 다듬은 문장(span.ed)과 원문을 보존한다', () =
 test('confirmAi는 다듬은 문장 표시도 제거한다', () => {
   assert.equal(C.confirmAi('<p><span class="ed" data-orig="가">가.</span><span class="ai">나</span></p>'), '<p>가.나</p>');
 });
+
+test('trashChapter/restoreChapter는 챕터를 휴지통에 넣고 제자리로 되돌린다', () => {
+  const b = C.normalizeBook({ chapters: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B', content: '<p>본문</p>' }, { id: 'c', title: 'C' }] });
+  assert.deepEqual(b.trash, []);
+  C.trashChapter(b, 'b', 't1');
+  assert.deepEqual(b.chapters.map(c => c.id), ['a', 'c']);
+  assert.equal(b.trash[0].content, '<p>본문</p>');
+  assert.equal(b.trash[0].deletedAt, 't1');
+  C.restoreChapter(b, 'b');
+  assert.deepEqual(b.chapters.map(c => c.id), ['a', 'b', 'c']);
+  assert.equal(b.trash.length, 0);
+  assert.equal(b.chapters[1].deletedAt, undefined);
+  // 앞 챕터도 지워졌으면 원래 순번 근처로 돌아간다
+  C.trashChapter(b, 'a'); C.trashChapter(b, 'b');
+  C.restoreChapter(b, 'b');
+  assert.deepEqual(b.chapters.map(c => c.id), ['b', 'c']);
+  // 첫 챕터는 맨 앞으로
+  C.restoreChapter(b, 'a');
+  assert.deepEqual(b.chapters.map(c => c.id), ['a', 'b', 'c']);
+});

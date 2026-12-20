@@ -163,9 +163,12 @@ def cmd_finish():
         chapters.append({"id": cid, "title": entry["title"], "status": entry.get("status", "draft"), "content": content,
                          "updatedAt": prev["updatedAt"] if same else now()})
     kept = {c["id"] for c in chapters}
+    order = [c["id"] for c in base["chapters"]]
     for cid, c in old.items():
-        if cid not in kept and text_of(c.get("content")):
-            meta.setdefault("memos", []).insert(0, {"id": uid("m"), "text": f"[삭제한 챕터] {c['title']}\n{text_of(c['content'])}", "createdAt": now()})
+        if cid not in kept:
+            # 지운 챕터는 휴지통으로 (앱에서 복구 가능)
+            i = order.index(cid)
+            meta.setdefault("trash", []).insert(0, dict(c, deletedAt=now(), prevId=order[i - 1] if i > 0 else None, pos=i))
 
     data = dict(base)
     data.update(meta)
