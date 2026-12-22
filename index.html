@@ -89,6 +89,7 @@ main{overflow-y:auto;position:relative}
 .spanpop .row{display:flex;gap:6px;flex-wrap:wrap}
 .follow{color:var(--muted);font-size:12px;margin-bottom:6px}
 .editor mark.todo{background:var(--todo);border-radius:3px;padding:0 2px}
+.editor small{font-size:.72em;color:var(--muted)}
 .editor sup.src{color:var(--accent);cursor:pointer;font-size:11px;font-family:system-ui;padding:0 1px}
 .editor[contenteditable=false]{opacity:.75}
 .legend{display:flex;gap:14px;color:var(--muted);font-size:12px;margin-top:-8px;margin-bottom:16px;flex-wrap:wrap}
@@ -162,10 +163,10 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="core.js?v=3"></script>
+<script src="core.js?v=4"></script>
 <script>
 const C = window.BookCore;
-const NEED_CORE = 3;
+const NEED_CORE = 4;
 if (C.CORE_VERSION !== NEED_CORE) {
   // 예전 core.js가 캐시에 남아 있으면 새 표시(다듬은 문장 등)를 지운 채 저장할 수 있어 아예 멈춘다
   if (!sessionStorage.getItem('bw_reloaded')) { sessionStorage.setItem('bw_reloaded', '1'); location.replace(location.pathname + '?r=' + Date.now()); }

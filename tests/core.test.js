@@ -109,3 +109,7 @@ test('trashChapter/restoreChapter는 챕터를 휴지통에 넣고 제자리로 
   C.restoreChapter(b, 'a');
   assert.deepEqual(b.chapters.map(c => c.id), ['a', 'b', 'c']);
 });
+
+test('sanitizeHtml은 작은 글씨(small)를 보존한다', () => {
+  assert.equal(C.sanitizeHtml('<p>정착물<small style="x">(이하 건물)</small></p>'), '<p>정착물<small>(이하 건물)</small></p>');
+});

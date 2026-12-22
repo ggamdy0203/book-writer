@@ -34,7 +34,7 @@
   }
 
   // ── 본문 HTML 정리 ─────────────────────────────
-  const SIMPLE = { p: 'p', div: 'p', h3: 'h3', b: 'b', strong: 'b', i: 'i', em: 'i' };
+  const SIMPLE = { p: 'p', div: 'p', h3: 'h3', b: 'b', strong: 'b', i: 'i', em: 'i', small: 'small' };
 
   function sanitizeHtml(html) {
     if (!html) return '';
@@ -166,7 +166,7 @@
   }
 
   const api = {
-    CORE_VERSION: 3, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
+    CORE_VERSION: 4, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
     countChars, estimatePages, highlightTodos, confirmAi, trashChapter, restoreChapter, pushVersion, decideSync,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
