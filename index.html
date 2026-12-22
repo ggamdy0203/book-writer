@@ -97,6 +97,7 @@ main{overflow-y:auto;position:relative}
 .editor figure{margin:1.2em 0;text-align:center}
 .editor figure .ph{display:inline-block;padding:30px 24px;background:#efece5;border-radius:8px;color:var(--muted);font:13px system-ui,sans-serif}
 .editor figure img{max-width:100%;max-height:70vh;border-radius:4px;cursor:pointer;display:inline-block}
+.editor figure.sel img,.editor figure.sel .ph{outline:3px solid var(--accent);outline-offset:3px}
 .editor figcaption{font:13px/1.6 system-ui,sans-serif;color:#555;margin-top:6px;outline:none;min-height:20px}
 .editor figcaption:empty::before{content:'사진 설명을 적으세요';color:#b8b2a4}
 .toolbar .brk{flex-basis:100%;height:0}
@@ -696,7 +697,8 @@ function toggleCompare() {
   const ed = $('editor'); if (ed) ed.classList.toggle('compare', compareOn);
   document.querySelectorAll('.toolbar button').forEach(b => { if (b.textContent.includes('비교 보기')) b.classList.toggle('on', compareOn); });
 }
-function hideSpanPop() { const p = $('spanPop'); if (p) p.remove(); popSpan = null; popFig = null; popCell = null; }
+function hideSpanPop() { const p = $('spanPop'); if (p) p.remove(); popSpan = null; popCell = null;
+  if (popFig) popFig.classList.remove('sel'); popFig = null; }
 function showSpanPop(sp) {
   hideSpanPop();
   popSpan = sp;
@@ -837,15 +839,42 @@ async function uploadImages() {
 }
 let popFig = null, popCell = null;
 function showFigPop(fig) {
-  popAt(fig, `<div class="row"><button onclick="figView()">🔍 크게 보기</button><button onclick="figDelete()">🗑 빼기</button>
+  popAt(fig, `<div class="row"><button onclick="figView()">🔍 크게 보기</button><button class="danger" onclick="figDelete()">🗑 삭제</button>
     <button class="primary" onclick="figRequest()">✍️ 이 사진으로 글 요청</button></div>`);
-  popFig = fig;
+  popFig = fig; fig.classList.add('sel');
+}
+// 사진을 눌러 선택한 상태에서 Delete(또는 Backspace)로 지운다
+document.addEventListener('keydown', e => {
+  if (!popFig) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); figDelete(); }
+  else if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) hideSpanPop();
+}, true);
+// 사진·표를 본문에서 지우고, 잠깐 동안 되돌릴 수 있게 한다
+function removeBlock(node, label) {
+  const ed = $('editor'), chapterId = view.chapterId;
+  if (isLocked()) { toast('Claude 작업 중에는 지울 수 없어요'); return; }
+  if (!ed || !ed.contains(node)) return;
+  let top = node; while (top.parentNode !== ed) top = top.parentNode;
+  const at = [...ed.childNodes].indexOf(top);
+  node.remove(); hideSpanPop(); flushEditor();
+  toast(label + ' 지웠어요', '되돌리기', () => {
+    if (isLocked()) { toast('Claude 작업 중에는 되돌릴 수 없어요'); return; }
+    if (!chapterById(chapterId)) return;
+    if (view.kind !== 'chapter' || view.chapterId !== chapterId) openChapter(chapterId);
+    const now = $('editor'); now.insertBefore(node, now.childNodes[at] || null);
+    flushEditor(); node.scrollIntoView({ block: 'center' });
+  });
 }
 async function figView() {
   const url = await imgGet(popFig.dataset.img); hideSpanPop();
   if (url) modal(`<img src="${url}" style="width:100%"><div class="foot"><button onclick="closeModal()">닫기</button></div>`);
 }
-function figDelete() { popFig.remove(); hideSpanPop(); flushEditor(); toast('본문에서 뺐어요. 되돌리려면 버전 기록을 보세요'); }
+function figDelete() {
+  const id = popFig.dataset.img, ed = $('editor');
+  // 저장하면서 화면이 다시 그려졌으면 같은 사진을 다시 찾는다
+  const fig = popFig.isConnected ? popFig : ed && [...ed.querySelectorAll('figure')].find(f => f.dataset.img === id);
+  hideSpanPop(); if (fig) removeBlock(fig, '사진을');
+}
 function figRequest() {
   const id = popFig.dataset.img, cap = popFig.querySelector('figcaption').textContent.trim();
   hideSpanPop(); openRequest('chapter', { type: 'custom' });
@@ -880,7 +909,7 @@ function curCell() {
 }
 function showTablePop(cell) {
   popAt(cell.closest('table'), `<div class="row"><button onclick="tableOp('row+')">＋ 줄</button><button onclick="tableOp('col+')">＋ 칸</button>
-    <button onclick="tableOp('row-')">－ 줄</button><button onclick="tableOp('col-')">－ 칸</button><button class="ghost danger" onclick="tableOp('del')">표 빼기</button></div>`, true);
+    <button onclick="tableOp('row-')">－ 줄</button><button onclick="tableOp('col-')">－ 칸</button><button class="ghost danger" onclick="tableOp('del')">🗑 표 삭제</button></div>`, true);
   popCell = cell;
 }
 function tableOp(op) {
@@ -891,7 +920,7 @@ function tableOp(op) {
   if (op === 'col+') rows.forEach(r => { const c = r.cells[Math.min(k, r.cells.length - 1)]; const n = document.createElement(c ? c.tagName : 'td'); n.innerHTML = '<br>'; c ? c.after(n) : r.append(n); });
   if (op === 'row-') { if (rows.length > 1) tr.remove(); else table.remove(); }
   if (op === 'col-') { if (tr.cells.length > 1) rows.forEach(r => r.cells[k] && r.cells[k].remove()); else table.remove(); }
-  if (op === 'del') { table.remove(); toast('표를 뺐어요. 되돌리려면 버전 기록을 보세요'); }
+  if (op === 'del') { hideSpanPop(); removeBlock(table, '표를'); return; }
   // 방금 넣은 줄·칸을 기준으로 삼아, 이어서 '－'를 눌러도 원래 내용이 지워지지 않게 한다
   if (op === 'row+') showTablePop(tr.nextElementSibling.cells[k]); else if (op === 'col+') showTablePop(cell.nextElementSibling); else hideSpanPop();
   flushEditor();
