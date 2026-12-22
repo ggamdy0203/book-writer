@@ -113,3 +113,10 @@ test('trashChapter/restoreChapter는 챕터를 휴지통에 넣고 제자리로 
 test('sanitizeHtml은 작은 글씨(small)를 보존한다', () => {
   assert.equal(C.sanitizeHtml('<p>정착물<small style="x">(이하 건물)</small></p>'), '<p>정착물<small>(이하 건물)</small></p>');
 });
+
+test('sanitizeHtml은 표와 사진 자리를 보존하고 부속 태그는 버린다', () => {
+  const t = '<table class="x"><caption>표 1</caption><tbody><tr><th>가</th><td style="a">1<br>2</td></tr></tbody></table>';
+  assert.equal(C.sanitizeHtml(t), '<table><caption>표 1</caption><tr><th>가</th><td>1<br>2</td></tr></table>');
+  assert.equal(C.sanitizeHtml('<figure data-img="i1" contenteditable="false"><img src="data:x"><figcaption>설명</figcaption></figure>'), '<figure data-img="i1">설명</figure>');
+  assert.equal(C.htmlToText('<p>앞</p><table><tr><th>가</th><th>나</th></tr><tr><td>1</td><td>2</td></tr></table><figure data-img="i">설명</figure>'), '앞\n가 | 나\n1 | 2\n설명');
+});

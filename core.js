@@ -27,6 +27,8 @@
     b.book = Object.assign({}, base.book, (obj && obj.book) || {});
     ['chapters', 'memos', 'requests', 'sources', 'trash'].forEach(k => { if (!Array.isArray(b[k])) b[k] = []; });
     b.chapters = b.chapters.map(c => Object.assign({ id: uid('c'), title: '새 챕터', status: 'memo', content: '', updatedAt: null }, c));
+    if (!b.images || typeof b.images !== 'object') b.images = {};
+    if (!Array.isArray(b.imageGists)) b.imageGists = [];
     b.memos = b.memos.map(m => Object.assign({ id: uid('m'), text: '', createdAt: null }, m));
     b.requests = b.requests.map(r => Object.assign({ id: uid('r'), target: { kind: 'chapter' }, type: 'custom', instruction: '', status: 'pending', result: '', createdAt: null, doneAt: null }, r));
     if (b.lock === undefined) b.lock = null;
@@ -34,7 +36,7 @@
   }
 
   // ── 본문 HTML 정리 ─────────────────────────────
-  const SIMPLE = { p: 'p', div: 'p', h3: 'h3', b: 'b', strong: 'b', i: 'i', em: 'i', small: 'small' };
+  const SIMPLE = { p: 'p', div: 'p', h3: 'h3', b: 'b', strong: 'b', i: 'i', em: 'i', small: 'small', table: 'table', tr: 'tr', th: 'th', td: 'td', caption: 'caption' };
 
   function sanitizeHtml(html) {
     if (!html) return '';
@@ -54,6 +56,11 @@
       const attrs = m[3] || '';
       if (tag === 'br') { out += '<br>'; continue; }
       if (SIMPLE[tag]) { out += closing ? `</${SIMPLE[tag]}>` : `<${SIMPLE[tag]}>`; continue; }
+      if (tag === 'figure') {
+        // 사진 자리. 이미지는 따로 저장하고 본문에는 id와 설명만 남긴다
+        const id = ((attrs.match(/data-img\s*=\s*["']([^"']*)["']/i) || [])[1] || '').replace(/[^\w-]/g, '');
+        out += closing ? '</figure>' : `<figure data-img="${id}">`; continue;
+      }
       if (tag === 'span' || tag === 'sup') {
         if (closing) {
           const keep = stack[tag].pop();
@@ -97,7 +104,9 @@
   function htmlToText(html) {
     const t = String(html || '')
       .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(p|h3|div)>/gi, '\n')
+      .replace(/<\/(p|h3|div)>(?=<\/t[dh]>)/gi, '')
+      .replace(/<\/t[dh]>\s*(?=<t[dh]>)/gi, ' | ')
+      .replace(/<\/(p|h3|div|tr|caption|figure)>/gi, '\n')
       .replace(/<[^>]+>/g, '');
     return decodeEntities(t).replace(/\n{2,}/g, '\n').trim();
   }
@@ -166,8 +175,8 @@
   }
 
   const api = {
-    CORE_VERSION: 4, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
-    countChars, estimatePages, highlightTodos, confirmAi, trashChapter, restoreChapter, pushVersion, decideSync,
+    CORE_VERSION: 5, CHARS_PER_PAGE, uid, newBook, normalizeBook, sanitizeHtml, htmlToText, textToHtml, escapeHtml,
+    countChars, estimatePages, highlightTodos, decodeEntities, confirmAi, trashChapter, restoreChapter, pushVersion, decideSync,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BookCore = api;

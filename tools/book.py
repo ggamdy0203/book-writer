@@ -9,8 +9,10 @@
 work/ 구조 (begin 이후):
   work/book.json            책 정보, 챕터 목록(순서·제목·상태), 메모, 요청, 출처
   work/chapters/<id>.html   챕터 본문 (문단마다 한 줄)
+  work/images/<id>.jpg|png  본문에 들어간 사진 (<figure data-img="id">)
   work/_original.json       begin 시점 원본 (finish 비교용 — 수정 금지)
 """
+import base64
 import json
 import os
 import re
@@ -22,6 +24,7 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "work")
 CH_DIR = os.path.join(WORK, "chapters")
+IMG_DIR = os.path.join(WORK, "images")
 GIST_DESC = "집필앱_데이터"
 MAX_VERSIONS = 10
 
@@ -68,7 +71,8 @@ def push(gid, data, versions):
 
 def text_of(html):
     t = re.sub(r"<br\s*/?>", "\n", html or "")
-    t = re.sub(r"</(p|h3)>", "\n", t)
+    t = re.sub(r"</t[dh]>\s*(?=<t[dh]>)", " | ", t)
+    t = re.sub(r"</(p|h3|tr|caption|figure)>", "\n", t)
     t = re.sub(r"<[^>]+>", "", t)
     for a, b in (("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&#39;", "'"), ("&amp;", "&")):
         t = t.replace(a, b)
@@ -76,11 +80,11 @@ def text_of(html):
 
 
 def pretty(html):
-    return re.sub(r"(</p>|</h3>)", r"\1\n", html or "")
+    return re.sub(r"(</p>|</h3>|</figure>|</caption>|</tr>|</table>|<table>)", r"\1\n", html or "")
 
 
 def compact(html):
-    return re.sub(r"(</p>|</h3>)\s*\n\s*", r"\1", html.strip())
+    return re.sub(r"(</p>|</h3>|</figure>|</caption>|</tr>|</table>|<table>)\s*\n\s*", r"\1", html.strip())
 
 
 def uid(prefix):
@@ -113,6 +117,30 @@ def cmd_status():
     summary(data)
 
 
+def fetch_images(data):
+    """본문에 쓰인 사진을 work/images/ 로 내려받는다."""
+    os.makedirs(IMG_DIR, exist_ok=True)
+    used = {i for c in data["chapters"] for i in re.findall(r'<figure data-img="([\w-]+)"', c.get("content", ""))}
+    for f in os.listdir(IMG_DIR):
+        if os.path.splitext(f)[0] not in used:
+            os.remove(os.path.join(IMG_DIR, f))
+    have = {os.path.splitext(f)[0] for f in os.listdir(IMG_DIR)}
+    for i in sorted(used - have):
+        url = (data.get("images", {}).get(i) or {}).get("url") or ""
+        if not url.startswith("https://gist.githubusercontent.com/"):
+            print(f"  사진 {i}: 아직 올라오지 않음(올린 기기에서 동기화 필요)")
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=30) as resp:
+                m = re.match(r"data:image/(png|jpeg);base64,(.*)$", resp.read().decode("ascii"), re.S)
+            with open(os.path.join(IMG_DIR, i + (".png" if m[1] == "png" else ".jpg")), "wb") as f:
+                f.write(base64.b64decode(m[2]))
+        except Exception as e:
+            print(f"  사진 {i}: 내려받기 실패 ({e})")
+    if used:
+        print(f"사진 {len(used)}장 → work/images/")
+
+
 def cmd_begin():
     gid = find_gist()
     data, versions = fetch(gid)
@@ -136,6 +164,7 @@ def cmd_begin():
         with open(os.path.join(CH_DIR, c["id"] + ".html"), "w", encoding="utf-8") as f:
             f.write(pretty(c.get("content", "")))
     print("잠금 완료. work/ 에 풀어놓았습니다.\n")
+    fetch_images(data)
     summary(data)
 
 

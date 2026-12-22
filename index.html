@@ -89,6 +89,17 @@ main{overflow-y:auto;position:relative}
 .spanpop .row{display:flex;gap:6px;flex-wrap:wrap}
 .follow{color:var(--muted);font-size:12px;margin-bottom:6px}
 .editor mark.todo{background:var(--todo);border-radius:3px;padding:0 2px}
+.editor table{border-collapse:collapse;width:100%;margin:1em 0 1.4em;font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;background:var(--panel)}
+.editor td,.editor th{border:1px solid #cfc9bb;padding:6px 9px;min-width:44px;vertical-align:middle;text-align:center;text-indent:0}
+.editor th{background:#efece5;font-weight:600}
+.editor td p,.editor th p{margin:0}
+.editor caption{font-size:13px;color:#555;padding-bottom:6px}
+.editor figure{margin:1.2em 0;text-align:center}
+.editor figure .ph{display:inline-block;padding:30px 24px;background:#efece5;border-radius:8px;color:var(--muted);font:13px system-ui,sans-serif}
+.editor figure img{max-width:100%;max-height:70vh;border-radius:4px;cursor:pointer;display:inline-block}
+.editor figcaption{font:13px/1.6 system-ui,sans-serif;color:#555;margin-top:6px;outline:none;min-height:20px}
+.editor figcaption:empty::before{content:'사진 설명을 적으세요';color:#b8b2a4}
+.toolbar .brk{flex-basis:100%;height:0}
 .editor small{font-size:.72em;color:var(--muted)}
 .editor sup.src{color:var(--accent);cursor:pointer;font-size:11px;font-family:system-ui;padding:0 1px}
 .editor[contenteditable=false]{opacity:.75}
@@ -134,7 +145,7 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 
 /* ── 휴대폰 ── */
 @media (max-width:800px){
-  .app{grid-template-columns:1fr}
+  .app{grid-template-columns:minmax(0,1fr)}
   header{grid-column:1}
   #menuBtn{display:inline-block}
   aside{position:fixed;top:52px;bottom:0;left:0;width:84vw;max-width:320px;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:4px 0 20px rgba(0,0,0,.1)}
@@ -144,6 +155,9 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
   .hide-m{display:none}
   header{gap:6px;padding:0 8px}
   header .pill{font-size:11px;padding:3px 8px}
+  .toolbar{gap:4px;padding:6px 0 8px}
+  .toolbar button{padding:5px 7px;font-size:12.5px}
+  .toolbar .info{font-size:11px}
   .ch-head{flex-wrap:wrap}
   .ch-head input.ch-title{font-size:19px}
 }
@@ -163,11 +177,12 @@ h2{font-size:20px;margin:0 0 4px;font-family:"Noto Serif KR",serif}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="core.js?v=4"></script>
+<script src="core.js?v=5"></script>
+<script src="docx.js?v=5"></script>
 <script>
 const C = window.BookCore;
-const NEED_CORE = 4;
-if (C.CORE_VERSION !== NEED_CORE) {
+const NEED_CORE = 5;
+if (C.CORE_VERSION !== NEED_CORE || !window.BookDocx) {
   // 예전 core.js가 캐시에 남아 있으면 새 표시(다듬은 문장 등)를 지운 채 저장할 수 있어 아예 멈춘다
   if (!sessionStorage.getItem('bw_reloaded')) { sessionStorage.setItem('bw_reloaded', '1'); location.replace(location.pathname + '?r=' + Date.now()); }
   document.body.innerHTML = '<p style="padding:40px;font-size:16px">새 버전을 불러오지 못했어요. Ctrl+F5(폰은 새로고침)를 눌러 주세요.</p>';
@@ -265,6 +280,7 @@ async function fetchRemote() {
 async function pushRemote() {
   data.updatedAt = new Date().toISOString();
   data.updatedBy = deviceId;
+  data.minApp = NEED_CORE;
   const r = await gh('/gists/' + gistId, {
     method: 'PATCH',
     body: JSON.stringify({ files: {
@@ -280,7 +296,9 @@ async function pushRemote() {
 }
 function applyRemote(remote) {
   flushEditor();
+  const localImages = data.images;
   data = C.normalizeBook(remote.data);
+  Object.keys(localImages).forEach(id => { if (!data.images[id] && localImages[id].url) data.images[id] = localImages[id]; });
   versions = remote.versions || {};
   sync.lastSyncedAt = data.updatedAt;
   sync.dirty = false;
@@ -303,6 +321,7 @@ async function syncNow(manual) {
   try {
     flushEditor();
     const remote = await fetchRemote();
+    if (remote.data && remote.data.minApp > NEED_CORE) { needUpdate(); return; }
     if (remote.data && remote.data.lock && remote.data.lock.by) {
       // Claude 작업 중 — 원격 상태(잠금 포함)만 반영하고 로컬 수정은 보관
       if (!sync.dirty) applyRemote(remote);
@@ -317,7 +336,7 @@ async function syncNow(manual) {
       remoteUpdatedAt: remote.data && remote.data.updatedAt,
       dirty: sync.dirty || !remote.data,
     });
-    if (decision === 'push') await pushRemote();
+    if (decision === 'push') { await uploadImages(); await pushRemote(); }
     else if (decision === 'pull') { applyRemote(remote); if (remote.data.updatedBy === 'claude') toast('Claude가 처리한 내용을 불러왔어요'); }
     else if (decision === 'conflict') { setPill('warn'); openConflict(remote); return; }
     setPill('ok');
@@ -334,6 +353,12 @@ async function syncNow(manual) {
     syncing = false;
     if (syncAgain) { syncAgain = false; scheduleSync(); }
   }
+}
+// 다른 기기가 더 새로운 앱으로 저장했다면, 이 화면이 새 서식을 지우지 않도록 저장하지 않고 새로 연다
+function needUpdate() {
+  if (!sessionStorage.getItem('bw_updating')) { sessionStorage.setItem('bw_updating', '1'); location.replace(location.pathname + '?r=' + Date.now()); return; }
+  sessionStorage.removeItem('bw_updating');
+  setPill('err', '새로고침 필요'); toast('앱이 새 버전으로 바뀌었어요. 새로고침해 주세요');
 }
 let lockPoll = null;
 function scheduleLockPoll() { clearTimeout(lockPoll); lockPoll = setTimeout(() => syncNow(), 20000); }
@@ -538,6 +563,11 @@ function chapterView() {
       <button class="${compareOn ? 'on' : ''}" onclick="toggleCompare()" ${edCount ? '' : 'disabled'}>👁 비교 보기${edCount ? ` (${edCount})` : ''}</button>
       <button onclick="openVersions()">🕘 버전 기록</button>
       <button class="ghost danger" onclick="deleteChapter()">삭제</button>
+      <span class="brk"></span>
+      <button onmousedown="event.preventDefault()" onclick="pickImage()">🖼 사진</button>
+      <button onmousedown="event.preventDefault()" onclick="openTableModal()">▦ 표</button>
+      <button onclick="copyManuscript('chapter')">📋 복사</button>
+      <button onclick="exportDocx('chapter')">📄 워드·한글 파일</button>
       <span class="info" id="chInfo">${chars.toLocaleString()}자 · 약 ${C.estimatePages(chars)}쪽</span>
     </div>
     <div class="legend">
@@ -552,19 +582,36 @@ function chapterView() {
 function mountEditor() {
   const c = chapterById(view.chapterId);
   const ed = $('editor');
-  ed.innerHTML = C.highlightTodos(c.content);
+  paintEditor(ed, c);
   openedContent = c.content;
-  lastSelection = '';
+  lastSelection = ''; lastBlock = -1;
   document.execCommand('defaultParagraphSeparator', false, 'p');
   ed.addEventListener('input', onEditorInput);
   ed.addEventListener('paste', onPaste);
-  ed.addEventListener('blur', () => { flushEditor(); refreshTodoMarks(); });
+  ed.addEventListener('focusout', e => {
+    if (e.relatedTarget && ed.contains(e.relatedTarget)) return;   // 사진 설명 칸으로 옮겨 간 경우
+    flushEditor(); refreshTodoMarks();
+  });
+  ed.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  ed.addEventListener('drop', e => { if (e.dataTransfer.files.length) { e.preventDefault(); addImages(e.dataTransfer.files); } });
+  ed.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.closest('figcaption')) { e.preventDefault(); e.target.blur(); return; }
+    if (e.key !== 'Tab') return;
+    const cell = curCell(); if (!cell) return;
+    e.preventDefault();
+    const all = [...cell.closest('table').querySelectorAll('td,th')], next = all[all.indexOf(cell) + (e.shiftKey ? -1 : 1)];
+    if (next) { const r = document.createRange(); r.selectNodeContents(next); const g = getSelection(); g.removeAllRanges(); g.addRange(r); }
+  });
   ed.addEventListener('click', e => {
     const s = e.target.closest('sup.src');
     if (s) showSource(s.dataset.src);
     const sp = e.target.closest('span.ai, span.ed');
     if (sp && e.altKey) { sp.replaceWith(...sp.childNodes); onEditorInput(); return; }
-    if (sp) showSpanPop(sp); else hideSpanPop();
+    const fig = e.target.closest('figure'), cell = e.target.closest('td,th');
+    if (fig && !e.target.closest('figcaption')) showFigPop(fig);
+    else if (sp && !cell) showSpanPop(sp);
+    else if (cell) showTablePop(cell);
+    else hideSpanPop();
   });
   ed.addEventListener('keydown', hideSpanPop);
   ed.addEventListener('input', () => {
@@ -586,6 +633,7 @@ function flushEditor() {
   // 작가가 손댄 AI 덩어리는 저장할 때 일반 글로 바꾼다 (화면 DOM은 건드리지 않아 커서가 튀지 않음)
   const clone = ed.cloneNode(true);
   clone.querySelectorAll('span.ai[data-touched], span.ed[data-touched]').forEach(sp => sp.replaceWith(...sp.childNodes));
+  clone.querySelectorAll('[data-ui]').forEach(n => n.remove());
   const html = C.sanitizeHtml(clone.innerHTML).replace(/^(<p><br><\/p>)+$/, '');
   if (html === c.content) return;
   c.content = html; c.updatedAt = new Date().toISOString();
@@ -597,17 +645,32 @@ function flushEditor() {
 function refreshTodoMarks() {
   // 포커스를 잃었을 때만 (( )) 강조를 다시 그린다 (입력 중 커서가 튀지 않게)
   const ed = $('editor'); const c = chapterById(view.chapterId);
-  if (ed && c && document.activeElement !== ed) ed.innerHTML = C.highlightTodos(c.content);
+  if (ed && c && !ed.contains(document.activeElement)) paintEditor(ed, c);
 }
 function onPaste(e) {
   e.preventDefault();
-  const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+  const cd = e.clipboardData || window.clipboardData;
+  const text = cd.getData('text/plain');
+  const inside = e.target.closest && e.target.closest('td,th,figcaption,caption');
+  // 엑셀·한글·워드에서 복사한 표
+  if (!inside && /\t/.test(text) && text.trim().includes('\n')) {
+    const rows = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
+    if (rows.length > 1 && rows.filter(r => r.length > 1).length >= rows.length - 1) { insertBlock(tableHtml(rows)); return; }
+  }
+  const pics = [...(cd.files || [])].filter(f => f.type.startsWith('image/'));
+  if (!inside && pics.length && !text.trim()) { addImages(pics); return; }
+  if (inside) { document.execCommand('insertText', false, text.replace(/\s*\r?\n\s*/g, ' ').trim()); return; }
   if (!/\n/.test(text.trim())) document.execCommand('insertText', false, text);
   else document.execCommand('insertHTML', false, C.textToHtml(text));
 }
 document.addEventListener('selectionchange', () => {
   const ed = $('editor'); const s = getSelection();
   if (ed && s.rangeCount && ed.contains(s.anchorNode) && s.toString().trim()) lastSelection = s.toString().trim();
+  if (ed && s.rangeCount && ed.contains(s.anchorNode)) {
+    let n = s.anchorNode;
+    if (n === ed) lastBlock = Math.min(s.anchorOffset, ed.childNodes.length - 1);
+    else { while (n.parentNode !== ed) n = n.parentNode; lastBlock = [...ed.childNodes].indexOf(n); }
+  }
 });
 function renameChapter(v) { chapterById(view.chapterId).title = v.trim() || '제목 없음'; commit(); }
 function setStatus(v) { chapterById(view.chapterId).status = v; commit(); }
@@ -626,13 +689,14 @@ function deleteChapter() {
 // ── 다듬은 문장 / 보충 글 팝업 ─────────────
 let compareOn = localStorage.getItem('bw_compare') === '1';
 let popSpan = null;
+let lastBlock = -1;          // 커서가 있던 문단의 순번 (사진·표를 넣을 자리)
 function toggleCompare() {
   flushEditor();
   compareOn = !compareOn; localStorage.setItem('bw_compare', compareOn ? '1' : '0');
   const ed = $('editor'); if (ed) ed.classList.toggle('compare', compareOn);
   document.querySelectorAll('.toolbar button').forEach(b => { if (b.textContent.includes('비교 보기')) b.classList.toggle('on', compareOn); });
 }
-function hideSpanPop() { const p = $('spanPop'); if (p) p.remove(); popSpan = null; }
+function hideSpanPop() { const p = $('spanPop'); if (p) p.remove(); popSpan = null; popFig = null; popCell = null; }
 function showSpanPop(sp) {
   hideSpanPop();
   popSpan = sp;
@@ -654,6 +718,214 @@ function showSpanPop(sp) {
   el.style.top = top + 'px';
   el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
 }
+function popAt(anchor, inner, above) {
+  hideSpanPop();
+  const el = document.createElement('div');
+  el.className = 'spanpop'; el.id = 'spanPop'; el.innerHTML = inner;
+  el.addEventListener('mousedown', e => e.preventDefault());
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), h = el.offsetHeight, w = el.offsetWidth;
+  let top = above ? r.top - h - 6 : r.bottom + 6;
+  if (top < 8 || top + h > innerHeight - 8) top = Math.max(8, Math.min(innerHeight - h - 8, above ? r.bottom + 6 : r.top + 8));
+  el.style.top = top + 'px'; el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+}
+
+// ── 사진 ─────────────────────────────────────
+// 사진은 원고와 따로 저장한다: 이 기기(IndexedDB) + 사진 전용 비공개 Gist. 본문에는 <figure data-img="id">설명</figure>만 남는다
+const IMG_GIST_DESC = '집필앱_사진', IMG_PER_GIST = 12;
+let idbP = null;
+function idb() {
+  return idbP || (idbP = new Promise((ok, no) => {
+    const q = indexedDB.open('bw_images', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('img');
+    q.onsuccess = () => ok(q.result); q.onerror = () => { idbP = null; no(q.error); };
+  }));
+}
+async function idbDo(mode, fn) {
+  const db = await idb();
+  return new Promise((ok, no) => { const t = db.transaction('img', mode), q = fn(t.objectStore('img')); t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => no(t.error); });
+}
+const imgPut = (id, url) => idbDo('readwrite', s => s.put(url, id));
+async function imgGet(id) {
+  let url = null;
+  try { url = await idbDo('readonly', s => s.get(id)); } catch { /* 저장소를 못 쓰면 내려받는다 */ }
+  if (url) return url;
+  const m = data.images[id];
+  if (!m || !/^https:\/\/gist\.githubusercontent\.com\//.test(m.url || '')) return null;
+  const r = await fetch(m.url); if (!r.ok) return null;
+  url = await r.text(); if (!/^data:image\/(png|jpeg);base64,/.test(url)) return null;
+  imgPut(id, url).catch(() => {});
+  return url;
+}
+function paintEditor(ed, c) {
+  ed.innerHTML = C.highlightTodos(c.content);
+  ed.querySelectorAll('figure').forEach(hydrateFigure);
+  const last = ed.lastElementChild;
+  if (last && /^(TABLE|FIGURE)$/.test(last.tagName)) ed.insertAdjacentHTML('beforeend', '<p><br></p>');
+}
+function hydrateFigure(fig) {
+  const cap = document.createElement('figcaption'); cap.append(...fig.childNodes);
+  cap.contentEditable = String(!isLocked());
+  const ph = document.createElement('span'); ph.className = 'ph'; ph.dataset.ui = '1'; ph.textContent = '사진 불러오는 중…';
+  fig.contentEditable = 'false'; fig.append(ph, cap);
+  imgGet(fig.dataset.img).then(url => {
+    if (!url) { ph.textContent = '🖼 사진을 아직 불러올 수 없어요 (올린 기기에서 동기화가 끝나면 보여요)'; return; }
+    const im = new Image(); im.src = url; im.alt = cap.textContent; ph.replaceWith(im);
+  }).catch(() => { ph.textContent = '🖼 사진을 불러오지 못했어요. 인터넷 연결을 확인하세요'; });
+}
+function insertBlock(html) {
+  if (isLocked()) { toast('Claude 작업 중에는 넣을 수 없어요'); return null; }
+  const ed = $('editor'); if (!ed) return null;
+  const box = document.createElement('div'); box.innerHTML = html;
+  const node = box.firstElementChild, at = ed.childNodes[lastBlock];
+  if (!at) ed.appendChild(node);
+  else if (at.nodeType === 1 && at.tagName === 'P' && !at.textContent.trim() && !at.querySelector('figure')) at.replaceWith(node);
+  else at.after(node);
+  if (!node.nextElementSibling) node.insertAdjacentHTML('afterend', '<p><br></p>');
+  if (node.tagName === 'FIGURE') hydrateFigure(node);
+  lastBlock = [...ed.childNodes].indexOf(node);
+  flushEditor(); node.scrollIntoView({ block: 'center' });
+  return node;
+}
+function pickImage() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true;
+  i.onchange = () => addImages(i.files); i.click();
+}
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
+  const jpg = cv.toDataURL('image/jpeg', 0.86), png = file.type === 'image/png' ? cv.toDataURL('image/png') : null;
+  return { url: png && png.length < jpg.length * 1.3 ? png : jpg, w: cv.width, h: cv.height };
+}
+async function addImages(files) {
+  if (isLocked()) { toast('Claude 작업 중에는 넣을 수 없어요'); return; }
+  const chapterId = view.chapterId;
+  for (const f of [...files].filter(f => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))) {
+    let im;
+    try { im = await shrinkImage(f); } catch { toast('이 사진은 읽을 수 없어요. JPG나 PNG로 바꿔서 올려 주세요'); continue; }
+    const id = C.uid('i');
+    try { await imgPut(id, im.url); } catch { toast('이 기기에 사진을 저장할 공간이 없어요'); return; }
+    if (view.kind !== 'chapter' || view.chapterId !== chapterId || isLocked()) { toast('사진을 넣는 동안 화면이 바뀌었어요. 다시 넣어 주세요'); return; }
+    data.images[id] = { url: '', w: im.w, h: im.h, createdAt: new Date().toISOString() };
+    insertBlock(`<figure data-img="${id}"></figure>`);
+    commit();
+  }
+}
+// 아직 올리지 않은 사진을 사진 전용 Gist에 올린다
+async function uploadImages() {
+  for (const id of Object.keys(data.images)) {
+    if (data.images[id].url) continue;
+    let body = null; try { body = await idbDo('readonly', s => s.get(id)); } catch { /* 없음 */ }
+    if (!body) continue; // 다른 기기에서 넣은 사진
+    const files = { [id + '.txt']: { content: body } };
+    let shelf = data.imageGists.find(g => g.count < IMG_PER_GIST);
+    let r = shelf && await gh('/gists/' + shelf.id, { method: 'PATCH', body: JSON.stringify({ files }) });
+    if (!shelf || r.status === 404) {
+      if (shelf) shelf.count = IMG_PER_GIST;
+      r = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: IMG_GIST_DESC, public: false, files }) });
+      shelf = null;
+    }
+    if (r.status === 401) throw new Error('auth');
+    if (!r.ok) throw new Error('사진 저장 실패 ' + r.status);
+    const g = await r.json();
+    if (shelf) shelf.count++; else data.imageGists.push({ id: g.id, count: 1 });
+    if (data.images[id]) data.images[id].url = g.files[id + '.txt'].raw_url;
+    sync.dirty = true; saveLocal();
+  }
+}
+let popFig = null, popCell = null;
+function showFigPop(fig) {
+  popAt(fig, `<div class="row"><button onclick="figView()">🔍 크게 보기</button><button onclick="figDelete()">🗑 빼기</button>
+    <button class="primary" onclick="figRequest()">✍️ 이 사진으로 글 요청</button></div>`);
+  popFig = fig;
+}
+async function figView() {
+  const url = await imgGet(popFig.dataset.img); hideSpanPop();
+  if (url) modal(`<img src="${url}" style="width:100%"><div class="foot"><button onclick="closeModal()">닫기</button></div>`);
+}
+function figDelete() { popFig.remove(); hideSpanPop(); flushEditor(); toast('본문에서 뺐어요. 되돌리려면 버전 기록을 보세요'); }
+function figRequest() {
+  const id = popFig.dataset.img, cap = popFig.querySelector('figcaption').textContent.trim();
+  hideSpanPop(); openRequest('chapter', { type: 'custom' });
+  const t = $('rqText'); t.value = `[사진 ${id}${cap ? ' · ' + cap : ''}]\n이 사진의 내용을 보고 필자 사례로 글을 써줘. `;
+  t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+}
+
+// ── 표 ───────────────────────────────────────
+function tableHtml(rows, caption) {
+  const n = Math.max(...rows.map(r => r.length));
+  return `<table>${caption ? `<caption>${esc(caption)}</caption>` : ''}<tbody>${rows.map((r, i) => `<tr>${Array.from({ length: n }, (_, k) => {
+    const g = i ? 'td' : 'th'; return `<${g}>${esc((r[k] || '').trim()) || '<br>'}</${g}>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function openTableModal() {
+  if (isLocked()) { toast('Claude 작업 중에는 넣을 수 없어요'); return; }
+  modal(`<h3>▦ 표 넣기</h3>
+    <label>표 제목 (선택)</label><input id="tbCap" placeholder="예) 물건 종류별 평균 응찰자 수">
+    <div class="row" style="flex-wrap:nowrap"><div style="flex:1"><label>줄 (제목 줄 포함)</label><input id="tbR" type="number" min="1" max="40" value="4"></div>
+      <div style="flex:1"><label>칸</label><input id="tbC" type="number" min="1" max="10" value="3"></div></div>
+    <p class="desc" style="margin:12px 0 0">엑셀이나 한글의 표는 복사해서 본문에 바로 붙여넣으면 표로 들어가요.</p>
+    <div class="foot"><button onclick="closeModal()">취소</button><button class="primary" onclick="addTable()">넣기</button></div>`);
+}
+function addTable() {
+  const lim = (id, max) => Math.max(1, Math.min(max, Math.round(+$(id).value) || 1));
+  const r = lim('tbR', 40), c = lim('tbC', 10), cap = $('tbCap').value.trim();
+  closeModal(); insertBlock(tableHtml(Array.from({ length: r }, () => Array(c).fill('')), cap));
+}
+function curCell() {
+  const n = getSelection().anchorNode; if (!n) return null;
+  const el = n.nodeType === 1 ? n : n.parentElement, c = el && el.closest('td,th');
+  return c && $('editor') && $('editor').contains(c) ? c : null;
+}
+function showTablePop(cell) {
+  popAt(cell.closest('table'), `<div class="row"><button onclick="tableOp('row+')">＋ 줄</button><button onclick="tableOp('col+')">＋ 칸</button>
+    <button onclick="tableOp('row-')">－ 줄</button><button onclick="tableOp('col-')">－ 칸</button><button class="ghost danger" onclick="tableOp('del')">표 빼기</button></div>`, true);
+  popCell = cell;
+}
+function tableOp(op) {
+  const cell = popCell, table = cell && cell.closest('table');
+  if (!table || !table.isConnected || isLocked()) { hideSpanPop(); return; }
+  const tr = cell.parentElement, k = cell.cellIndex, rows = [...table.rows];
+  if (op === 'row+') { const n = tr.cloneNode(true); [...n.cells].forEach(c => { const t = document.createElement('td'); t.innerHTML = '<br>'; c.replaceWith(t); }); tr.after(n); }
+  if (op === 'col+') rows.forEach(r => { const c = r.cells[Math.min(k, r.cells.length - 1)]; const n = document.createElement(c ? c.tagName : 'td'); n.innerHTML = '<br>'; c ? c.after(n) : r.append(n); });
+  if (op === 'row-') { if (rows.length > 1) tr.remove(); else table.remove(); }
+  if (op === 'col-') { if (tr.cells.length > 1) rows.forEach(r => r.cells[k] && r.cells[k].remove()); else table.remove(); }
+  if (op === 'del') { table.remove(); toast('표를 뺐어요. 되돌리려면 버전 기록을 보세요'); }
+  // 방금 넣은 줄·칸을 기준으로 삼아, 이어서 '－'를 눌러도 원래 내용이 지워지지 않게 한다
+  if (op === 'row+') showTablePop(tr.nextElementSibling.cells[k]); else if (op === 'col+') showTablePop(cell.nextElementSibling); else hideSpanPop();
+  flushEditor();
+}
+
+// ── 복사 · 워드/한글 파일 ───────────────────────
+function pickBook(scope) {
+  flushEditor();
+  const chapters = scope === 'chapter' ? [chapterById(view.chapterId)] : data.chapters;
+  const opt = { single: scope === 'chapter', dropTodos: localStorage.getItem('bw_keep_todos') !== '1' };
+  const todos = opt.dropTodos ? chapters.reduce((n, c) => n + (C.htmlToText(c.content).match(/\(\([\s\S]*?\)\)/g) || []).length, 0) : 0;
+  return { book: { title: data.book.title, chapters, sources: data.sources }, opt, note: todos ? ` · 할 일 메모 ${todos}개는 뺐어요` : '' };
+}
+async function copyManuscript(scope) {
+  const { book, opt, note } = pickBook(scope), out = BookDocx.clipboard(book, opt);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([out.html], { type: 'text/html' }), 'text/plain': new Blob([out.text], { type: 'text/plain' }) })]);
+    const pics = book.chapters.some(c => /<figure/.test(c.content));
+    toast('복사했어요. 워드나 한글에 붙여넣으세요' + (pics ? ' · 사진은 파일로 저장할 때만 들어가요' : '') + note);
+  } catch { toast('복사하지 못했어요. 워드·한글 파일로 저장해 주세요'); }
+}
+async function exportDocx(scope) {
+  const { book, opt, note } = pickBook(scope);
+  toast('파일을 만드는 중…');
+  book.images = {}; let missing = 0;
+  for (const id of new Set(book.chapters.flatMap(c => [...c.content.matchAll(/<figure data-img="([^"]*)"/g)].map(m => m[1])))) {
+    const url = await imgGet(id).catch(() => null);
+    if (url) book.images[id] = Object.assign({}, data.images[id], { dataUrl: url }); else missing++;
+  }
+  const name = (scope === 'chapter' ? `${data.chapters.indexOf(book.chapters[0]) + 1}장 ${book.chapters[0].title}` : book.title).replace(/[\\/:*?"<>|\r\n]/g, ' ').trim();
+  download(name + '.docx', BookDocx.build(book, opt), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  toast((missing ? `저장했지만 사진 ${missing}장은 불러오지 못했어요` : '저장했어요. 워드와 한글에서 열 수 있어요') + note);
+}
+
 function spanRevert() {
   if (!popSpan) return;
   const orig = popSpan.dataset.orig || '';
@@ -671,7 +943,7 @@ function spanRequest() {
   openRequest('selection', { type: 'custom' });
   if (isEd) { const t = $('rqText'); t.value = `(원래 문장: ${orig})\n이 문장 다듬은 게 마음에 안 들어. `; t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
 }
-document.addEventListener('mousedown', e => { if (!e.target.closest('#spanPop, #editor span.ai, #editor span.ed')) hideSpanPop(); });
+document.addEventListener('mousedown', e => { if (!e.target.closest('#spanPop, #editor span.ai, #editor span.ed, #editor figure, #editor table')) hideSpanPop(); });
 window.addEventListener('scroll', hideSpanPop, true);
 
 function confirmAllAi() {
@@ -986,6 +1258,10 @@ function settingsView() {
       <div class="row" style="margin-top:10px"><button class="primary" onclick="doImport()">가져오기</button></div>
     </div>
     <div class="setting"><h3>📤 내보내기 · 백업</h3>
+      <div class="row" style="margin-bottom:8px"><button class="primary" onclick="exportDocx('book')">📄 워드·한글 파일로 저장 (.docx)</button>
+        <button onclick="copyManuscript('book')">📋 원고 전체 복사</button></div>
+      <label style="display:flex;gap:6px;align-items:center;margin:0 0 6px"><input type="checkbox" style="width:auto" ${localStorage.getItem('bw_keep_todos') === '1' ? '' : 'checked'} onchange="localStorage.setItem('bw_keep_todos', this.checked ? '0' : '1')">할 일 메모 (( )) 빼고 내보내기</label>
+      <div class="hint" style="margin:0 0 14px">한글에서는 이 파일을 연 뒤 '다른 이름으로 저장하기'에서 .hwp를 고르면 한글 파일이 돼요. 사진과 표가 들어가고, 출처는 각주로 바뀌어요. 색 표시와 원래 문장은 들어가지 않아요.</div>
       <div class="row"><button onclick="exportText('txt')">원고 .txt</button><button onclick="exportText('md')">원고 .md</button>
         <button onclick="exportBackup()">전체 백업 .json</button>
         <label style="margin:0"><input type="file" accept=".json" style="display:none" onchange="importBackup(this.files[0])"><span class="pill" style="cursor:pointer">백업 복원…</span></label></div>
@@ -1023,7 +1299,8 @@ function exportText(fmt) {
   flushEditor();
   const srcNo = id => data.sources.findIndex(s => s.id === id) + 1;
   const body = data.chapters.map((c, i) => {
-    const html = c.content.replace(/<sup class="src" data-src="([^"]*)">[\s\S]*?<\/sup>/g, (_, id) => `[${srcNo(id) || '?'}]`);
+    const html = c.content.replace(/<sup class="src" data-src="([^"]*)">[\s\S]*?<\/sup>/g, (_, id) => `[${srcNo(id) || '?'}]`)
+      .replace(/<figure data-img="[^"]*">/g, '<figure>[사진] ');
     const text = C.htmlToText(html);
     return fmt === 'md' ? `## ${i + 1}장. ${c.title}\n\n${text.split('\n').join('\n\n')}` : `제${i + 1}장 ${c.title}\n\n${text}`;
   }).join(fmt === 'md' ? '\n\n' : '\n\n\n');
@@ -1031,13 +1308,19 @@ function exportText(fmt) {
   const head = fmt === 'md' ? `# ${data.book.title}\n\n` : `${data.book.title}\n\n\n`;
   download(`${data.book.title}.${fmt}`, head + body + refs);
 }
-function exportBackup() { flushEditor(); download(`${data.book.title}_백업_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ data, versions }, null, 1), 'application/json'); }
+async function exportBackup() {
+  flushEditor();
+  const images = {};
+  for (const id of Object.keys(data.images)) { const url = await imgGet(id).catch(() => null); if (url) images[id] = url; }
+  download(`${data.book.title}_백업_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ data, versions, images }, null, 1), 'application/json');
+}
 async function importBackup(f) {
   if (!f) return;
   try {
     const j = JSON.parse(await f.text());
     if (!confirm('백업으로 지금 원고 전체를 바꿀까요? (현재 내용은 사라져요. 먼저 백업해 두세요)')) return;
     data = C.normalizeBook(j.data || j); versions = j.versions || {};
+    for (const [id, url] of Object.entries(j.images || {})) if (/^data:image\/(png|jpeg);base64,/.test(url)) await imgPut(id, url);
     view = { kind: 'memos' }; saveView(); commit(); renderAll(); toast('복원했어요');
   } catch { toast('백업 파일을 읽을 수 없어요'); }
 }
